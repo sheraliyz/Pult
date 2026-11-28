@@ -415,7 +415,7 @@ function runShell(stream, client, session = null) {
 
   out(`Welcome to Ubuntu 24.04.1 LTS (GNU/Linux 6.8.0-45-generic x86_64)\n\n`);
   out(`${C.d}  System load:  0.21               Processes:             142\n  Usage of /:   44.1% of 39.25GB   Users logged in:       1\n  Memory usage: 38%                IPv4 address for eth0: 10.0.0.4${C.r}\n\n`);
-  out(`Last login: Wed Oct 21 22:14:09 2026 from 84.54.70.12\n`);
+  out(`Last login: Wed Oct 21 22:14:09 2026 from 198.51.100.24\n`);
   prompt();
 
   stream.on('data', (d) => {
@@ -593,12 +593,12 @@ function mockSecurity() {
     '@@SSHDINC', 'INCLUDE', ...(MOCK_SEC.dropin ? ['PULT_DROPIN'] : []),
     '@@F2B', ...(MOCK_SEC.f2b ? ['INSTALLED', 'active', '|- Currently failed:\t3', '|- Total failed:\t214', '   |- Currently banned:\t4', '   |- Total banned:\t57'] : ['NO_F2B']),
     '@@FAILS', 'SRC journal',
-    '   1842 F root 45.148.10.183', '    611 I admin 183.81.169.238', '    604 F admin 183.81.169.238', '    377 F root 218.92.0.112',
-    '    120 I ubuntu 103.157.25.60', '     98 I oracle 92.255.85.37', '     41 F root 80.94.95.115',
+    '   1842 F root 203.0.113.183', '    611 I admin 198.51.100.238', '    604 F admin 198.51.100.238', '    377 F root 203.0.113.112',
+    '    120 I ubuntu 192.0.2.60', '     98 I oracle 198.51.100.37', '     41 F root 192.0.2.115',
     '@@OK',
-    '2026-11-26T21:03:11+0500 acme-prod sshd[4121]: Accepted publickey for demo from 84.54.70.12 port 51234 ssh2: ED25519 SHA256:x',
-    '2026-11-27T08:40:52+0500 acme-prod sshd[5120]: Accepted password for root from 84.54.70.12 port 50122 ssh2',
-    '2026-11-27T09:12:05+0500 acme-prod sshd[5301]: Accepted publickey for demo from 84.54.70.12 port 52310 ssh2: ED25519 SHA256:x',
+    '2026-11-26T21:03:11+0500 acme-prod sshd[4121]: Accepted publickey for demo from 198.51.100.24 port 51234 ssh2: ED25519 SHA256:x',
+    '2026-11-27T08:40:52+0500 acme-prod sshd[5120]: Accepted password for root from 198.51.100.24 port 50122 ssh2',
+    '2026-11-27T09:12:05+0500 acme-prod sshd[5301]: Accepted publickey for demo from 198.51.100.24 port 52310 ssh2: ED25519 SHA256:x',
     '@@UPD', String(MOCK_UPGRADABLE.length), String(sec),
     '@@AUTO', MOCK_SEC.auto ? 'enabled' : 'disabled',
     '@@REBOOT', ...(MOCK_SEC.reboot ? ['YES', 'linux-image-5.15.0-131-generic', 'linux-base'] : []),
@@ -802,8 +802,10 @@ new Server({ hostKeys: [hostKey] }, (client, info) => {
   }
   client.on('authentication', (ctx) => {
     if (ctx.method === 'password' && ctx.username === 'demo' && ctx.password === 'demo') return ctx.accept();
+    // MOCK_KEYS=1: any key for "demo" (the promo shows Pult connected with a key).
+    if (process.env.MOCK_KEYS && ctx.method === 'publickey' && ctx.username === 'demo') return ctx.accept();
     if (ctx.method === 'keyboard-interactive') return ctx.reject();
-    ctx.reject(['password', 'keyboard-interactive']);
+    ctx.reject(['password', 'keyboard-interactive', ...(process.env.MOCK_KEYS ? ['publickey'] : [])]);
   });
   client.on('ready', () => {
     // SSH tunnels (direct-tcpip): connect to the target on this machine.
