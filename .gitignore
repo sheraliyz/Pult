@@ -18,3 +18,7 @@ Thumbs.db
 # Dev harness output
 /shots/
 /ui-shots/
+
+# Promo video: app captures (dev/promo/capture.sh) and frames
+/dev/promo/shots/
+/docs/promo/

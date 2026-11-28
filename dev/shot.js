@@ -12,6 +12,9 @@ const scenario = process.argv[2] || 'home';
 const outDir = path.resolve(process.argv[3] || 'shots');
 const profile = path.join(outDir, `profile-${scenario}`);
 const theme = process.env.SHOT_THEME || 'dark';
+// SHOT_SCALE=3 captures at 3x (sharp enough to zoom into in the promo video).
+if (process.env.SHOT_SCALE) app.commandLine.appendSwitch('force-device-scale-factor', process.env.SHOT_SCALE);
+const promo = scenario.startsWith('promo');
 
 fs.rmSync(profile, { recursive: true, force: true });
 fs.mkdirSync(profile, { recursive: true });
@@ -25,6 +28,8 @@ const servers = [
   { id: 's3', name: 'staging', host: '10.0.8.21', port: 2200, username: 'deploy', auth: 'agent', persist: true, createdAt: now, lastUsed: now - 5 * 86400e3 },
   { id: 's4', name: 'vpn-gateway', host: 'vpn.acme.uz', port: 22, username: 'root', auth: 'password', persist: false, createdAt: now, lastUsed: 0 },
 ];
+// The promo connects with a key (mock: MOCK_KEYS=1), so the SSH fixes in Xavfsizlik are enabled.
+if (promo && process.env.SHOT_KEY) Object.assign(servers[0], { auth: 'key', keyPath: process.env.SHOT_KEY, password: undefined });
 if (scenario === 'prompt') {
   servers.push({ id: 's6', name: 'acme-prod (parolsiz)', host: '127.0.0.1', port: 2222, username: 'demo', auth: 'password', persist: true, createdAt: now, lastUsed: 0 });
 }
@@ -42,6 +47,49 @@ fs.writeFileSync(path.join(profile, 'window.json'), JSON.stringify({ width: winW
 const trustAll = scenario !== 'hostkey';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- promo helpers -------------------------------------------------------
+// Shows a public-looking address instead of the mock's 127.0.0.1:2222 in every text node.
+const STAGE = `(() => {
+  if (window.__promoStaged) return 0;
+  window.__promoStaged = 1;
+  const A = '127.0.0.1:2222', B = '203.0.113.10';
+  const fix = (n) => {
+    if (n.nodeType === 3) { if (n.data.includes(A)) n.data = n.data.replaceAll(A, B); return; }
+    if (n.nodeType !== 1) return;
+    const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+    for (let t; (t = w.nextNode()); ) if (t.data.includes(A)) t.data = t.data.replaceAll(A, B);
+  };
+  fix(document.body);
+  document.head.append(Object.assign(document.createElement('style'), { textContent: '.tooltip { display: none !important; }' }));
+  new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'characterData') fix(m.target); m.addedNodes.forEach(fix); } })
+    .observe(document.body, { subtree: true, childList: true, characterData: true });
+  return 0;
+})()`;
+// Where things are on screen (CSS px), saved next to each promo shot: the video
+// puts its live terminal, cursor and highlights exactly on top of the picture.
+const RECTS = `(() => {
+  const r = (e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map((v) => Math.round(v * 10) / 10); };
+  const vis = (sel) => [...document.querySelectorAll(sel)].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden');
+  const txt = (e) => (e.innerText || e.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80);
+  const out = { win: [innerWidth, innerHeight], dpr: devicePixelRatio, el: {} };
+  const one = { pane: '.pane-term', head: '.term-head', screen: '.term-screen', stack: '.term-stack', xterm: '.xterm-screen',
+    banner: '.s-banner', card: '.cl-wait', cardPre: '.cl-wait-pre', rail: '#rail', statusbar: '#statusbar', main: '#main',
+    xf: '.xf-panel', modal: '.modal', sy: '.sy-pane', syTabs: '.sy-tabs', syBody: '.sy-body', topbar: '.topbar',
+    name: '.s-name', status: '.s-status', tabs: '.shell-tabs', toast: '.toast', jc: '.jc', editor: '.editor' };
+  for (const [k, sel] of Object.entries(one)) { const e = vis(sel)[0]; if (e) out.el[k] = r(e); }
+  out.keys = vis('button, .key, .btn, .tab, .sb-stat, .sb-agent, .sb-tun, .sb-xfer').map((e) => ({ t: txt(e), r: r(e), c: String(e.className) }));
+  out.tabs = vis('.shell-tabs > *').map((e) => ({ t: txt(e), r: r(e), c: String(e.className) }));
+  out.cards = vis('.sec-card, .cl-wait, .xf-row, .sy-row, .up-row, .sy-du, .f-row, .row').map((e) => ({ t: txt(e).slice(0, 60), r: r(e), c: String(e.className) }));
+  const v = window.__pult.activeSession?.()?.active;
+  const cell = v?.term?._core?._renderService?.dimensions?.css?.cell;
+  if (cell) out.cell = [cell.width, cell.height];
+  return out;
+})()`;
+const OPEN_DEMO = 'window.__pult.openServer(window.__pult.servers.find(s => s.id === "demo"))';
+const XFER = (done, speed, state = 'running') =>
+  `(window.__pult.transfers.update(${JSON.stringify({ id: 'promo-up', kind: 'upload', name: 'backup-2026-11.tar.gz', state, totalBytes: 1240000000, doneBytes: Math.round(1240000000 * done), speed, totalFiles: 1, doneFiles: state === 'done' ? 1 : 0 })}), 0)`;
+const ASK = '\r\n\x1b[32m●\x1b[0m Bash(npm test)\r\n  \x1b[2m└ Run the test suite\x1b[0m\r\n\r\nDo you want to proceed?\r\n\x1b[38;5;209m❯ 1. Yes\x1b[0m   2. No\r\n';
 
 const SCENARIOS = {
   empty: [{ shot: 'empty' }],
@@ -344,6 +392,161 @@ const SCENARIOS = {
     { wait: 1500 },
     { shot: 'input-image' },
   ],
+  // Promo video (dev/promo): one long session through every feature, 3x, with rects.
+  //   SHOT_SCALE=3 SHOT_SIZE=1280x800 SHOT_KEY=<key> MOCK_ROOT=<dir> electron dev/shot.js promo <dir>
+  promo: [
+    { js: STAGE },
+    { js: OPEN_DEMO },
+    { wait: 3000 },
+    { type: 'clear\r' },
+    { wait: 900 },
+    { shot: 'p-term', dump: true },
+    // The connection drops: the banner counts down, then Pult reconnects by itself.
+    { type: 'outage 9\r' },
+    { wait: 2600 },
+    { shot: 'p-drop', dump: true },
+    { wait: 11000 },
+    { type: 'clear\r' },
+    { wait: 900 },
+    { shot: 'p-back', dump: true },
+    // Claude Code: connect the limits, run it in terminal 2, it asks for permission.
+    { js: 'document.querySelector(".sb-agent").click()' },
+    { wait: 900 },
+    { js: '[...document.querySelectorAll(".ai-panel .btn-primary")].find(b => b.textContent === "Ulash")?.click()' },
+    { wait: 1800 },
+    { js: 'document.querySelector(".ai-panel .icon-btn")?.click()' },
+    { wait: 300 },
+    { js: 'window.__pult.activeSession().launchAgent("claude")' },
+    { wait: 1800 },
+    { type: 'testlarni ishga tushir\r' },
+    { wait: 2800 },
+    { recv: ASK },
+    { wait: 500 },
+    { shot: 'p-claude', dump: true },
+    { js: 'window.__pult.activeSession().select(window.__pult.activeSession().shells[0])' },
+    { wait: 600 },
+    { write: ['home/demo/.pult/state/event.pult-0002.json', () => JSON.stringify({ t: Math.floor(Date.now() / 1000), e: 'wait', d: { message: 'Claude needs your permission to use Bash', notification_type: 'permission_prompt' } })] },
+    { wait: 3500 },
+    { shot: 'p-card', dump: true },
+    { js: 'window.__pult.activeSession().select(window.__pult.activeSession().shells[1])' },
+    { wait: 600 },
+    { shot: 'p-ask', dump: true },
+    { js: 'window.__pult.activeSession().select(window.__pult.activeSession().shells[0])' },
+    { wait: 600 },
+    { js: '(() => { document.querySelector(".cl-wait-actions button")?.click(); return 0; })()' },
+    { wait: 1200 },
+    { shot: 'p-card-after', dump: true },
+    // Files: an upload with its progress, then the file is there.
+    { js: 'window.__pult.activeSession().setMode("files")' },
+    { wait: 1500 },
+    { js: 'window.__pult.activeSession().files.go("/home/demo")' },
+    { wait: 1000 },
+    { shot: 'p-files', dump: true },
+    { js: XFER(0.08, 11.4e6) },
+    { wait: 500 },
+    { shot: 'p-up1', dump: true },
+    { js: XFER(0.31, 11.9e6) },
+    { wait: 300 },
+    { shot: 'p-up2' },
+    { js: XFER(0.55, 11.6e6) },
+    { wait: 300 },
+    { shot: 'p-up3' },
+    { js: XFER(0.79, 11.8e6) },
+    { wait: 300 },
+    { shot: 'p-up4' },
+    { node: () => { const f = path.join(process.env.MOCK_ROOT, 'home/demo/backup-2026-11.tar.gz'); fs.writeFileSync(f, ''); fs.truncateSync(f, 1240000000); } },
+    { js: XFER(1, 0, 'done') },
+    { js: 'window.__pult.activeSession().files.go("/home/demo")' },
+    { wait: 900 },
+    { shot: 'p-up5', dump: true },
+    { js: '(window.__pult.transfers.reset([]), 0)' },
+    { js: 'window.__pult.activeSession().files.edit(window.__pult.activeSession().files.entries.find(e => e.name === "docker-compose.yml"))' },
+    { wait: 1200 },
+    { shot: 'p-editor', dump: true },
+    { js: 'window.__pult.activeSession().editor.close()' },
+    { wait: 500 },
+    { js: 'window.__pult.activeSession().setMode("split")' },
+    { wait: 1300 },
+    { shot: 'p-split', dump: true },
+    // Tizim.
+    { js: 'window.__pult.activeSession().openSystem("services")' },
+    { wait: 2800 },
+    { shot: 'p-services', dump: true },
+    { js: 'window.__pult.activeSession().openSystem("docker")' },
+    { wait: 3200 },
+    { shot: 'p-docker', dump: true },
+    { js: 'window.__pult.activeSession().openSystem("logs", { source: { kind: "unit", unit: "nginx.service", label: "nginx" } })' },
+    { wait: 3200 },
+    { shot: 'p-logs1', dump: true },
+    { wait: 800 },
+    { shot: 'p-logs2' },
+    { wait: 800 },
+    { shot: 'p-logs3' },
+    { wait: 800 },
+    { shot: 'p-logs4' },
+    { js: '(() => { const i = [...document.querySelectorAll(".sy-pane .sy-search")].find((x) => x.offsetParent); i.value = "error"; i.dispatchEvent(new Event("input")); return 0; })()' },
+    { wait: 900 },
+    { shot: 'p-logs-err', dump: true },
+    { js: 'window.__pult.activeSession().openSystem("disk")' },
+    { wait: 3000 },
+    { shot: 'p-disk', dump: true },
+    { js: '(() => { document.querySelector(".sy-du.dir")?.click(); return 0; })()' },
+    { wait: 2000 },
+    { js: '(() => { document.querySelector(".sy-big-ask .key")?.click(); return 0; })()' },
+    { wait: 2500 },
+    { shot: 'p-disk2', dump: true },
+    // Xavfsizlik: find, fix with one press.
+    { js: 'window.__pult.activeSession().openSystem("security")' },
+    { wait: 3200 },
+    { shot: 'p-sec', dump: true },
+    { js: '(() => { [...document.querySelectorAll(".sec-card .key")].find((b) => b.textContent.includes("O‘rnatish"))?.click(); return 0; })()' },
+    { wait: 600 },
+    { shot: 'p-sec-confirm', dump: true },
+    { js: '(() => { document.querySelector(".modal [data-primary]")?.click(); return 0; })()' },
+    { wait: 1600 },
+    { shot: 'p-sec-job', dump: true },
+    { wait: 6500 },
+    { shot: 'p-sec-after', dump: true },
+    { js: '(() => { [...document.querySelectorAll(".sec-card .key")].find((b) => /parol/i.test(b.textContent))?.click(); return 0; })()' },
+    { wait: 600 },
+    { shot: 'p-sec-confirm2', dump: true },
+    { js: '(() => { document.querySelector(".modal [data-primary]")?.click(); return 0; })()' },
+    { wait: 3500 },
+    { shot: 'p-sec-after2', dump: true },
+    // Yangilanishlar.
+    { js: 'window.__pult.activeSession().openSystem("updates")' },
+    { wait: 2800 },
+    { shot: 'p-upd', dump: true },
+    { js: '(() => { [...document.querySelectorAll(".up-summary .key")][0]?.click(); return 0; })()' },
+    { wait: 600 },
+    { shot: 'p-upd-confirm', dump: true },
+    { js: '(() => { document.querySelector(".modal [data-primary]")?.click(); return 0; })()' },
+    { wait: 2000 },
+    { shot: 'p-upd-job1', dump: true },
+    { wait: 1400 },
+    { shot: 'p-upd-job2' },
+    { wait: 1400 },
+    { shot: 'p-upd-job3' },
+    { wait: 4500 },
+    { shot: 'p-upd-after', dump: true },
+    // Server health, ports, the server list.
+    { js: '[...document.querySelectorAll(".sb-stat")].find((b) => /ping/i.test(b.textContent)).click()' },
+    { wait: 2500 },
+    { shot: 'p-stats', dump: true },
+    { key: 'Escape' },
+    { wait: 400 },
+    { js: 'document.querySelector(".sb-tun").click()' },
+    { wait: 1500 },
+    { shot: 'p-ports', dump: true },
+    { key: 'Escape' },
+    { wait: 400 },
+    { js: 'window.__pult.activeSession().setMode("terminal")' },
+    { wait: 700 },
+    { shot: 'p-term-end', dump: true },
+    { js: 'window.__pult.activate("home")' },
+    { wait: 900 },
+    { shot: 'p-home', dump: true },
+  ],
   hostkey: [
     { js: 'window.__pult.openServer(window.__pult.servers.find(s => s.id === "demo"))' },
     { wait: 2000 },
@@ -377,6 +580,14 @@ app.on('browser-window-created', (_e, win) => {
           if (keyCode.length === 1 && !modifiers.length) win.webContents.sendInputEvent({ type: 'char', keyCode, modifiers });
           win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
         }
+        if (step.recv) {
+          // Output staged straight into a terminal (as if the server sent it).
+          await win.webContents.executeJavaScript(
+            `(() => { const s = window.__pult.activeSession(); const v = ${step.shell == null ? 's.active' : `s.shells[${step.shell}]`}; v.receive(${JSON.stringify(step.recv)}); return 0; })()`,
+            true,
+          );
+        }
+        if (step.node) await step.node();
         if (step.chars) for (const ch of step.chars) win.webContents.sendInputEvent({ type: 'char', keyCode: ch });
         if (step.write) {
           // A file inside the mock server's folder (MOCK_ROOT), e.g. a Claude hook event.
@@ -395,7 +606,11 @@ app.on('browser-window-created', (_e, win) => {
           const img = await win.webContents.capturePage();
           const file = path.join(outDir, `${step.shot}${theme === 'light' ? '-light' : ''}.png`);
           fs.writeFileSync(file, img.toPNG());
-          console.log('shot', file);
+          console.log('shot', file, JSON.stringify(img.getSize()));
+          if (step.dump) {
+            const rects = await win.webContents.executeJavaScript(RECTS, true);
+            fs.writeFileSync(file.replace(/\.png$/, '.json'), JSON.stringify(rects));
+          }
         }
       } catch (err) {
         console.log('step failed', JSON.stringify(step), err.message);
