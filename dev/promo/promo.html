@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<title>Pult — promo</title>
+<!--
+  Pult promo video. Every frame is a pure function of time: seek(t) sets every
+  style, nothing animates on its own. The app itself comes from real captures
+  (dev/promo/capture.sh); render with dev/promo/render.js. ?v=1 is the 9:16 cut.
+-->
+<link rel="stylesheet" href="../../node_modules/@fontsource-variable/geist/index.css">
+<link rel="stylesheet" href="../../node_modules/@fontsource/doto/700.css">
+<link rel="stylesheet" href="../../node_modules/@fontsource/doto/900.css">
+<link rel="stylesheet" href="../../node_modules/@fontsource/jetbrains-mono/400.css">
+<link rel="stylesheet" href="../../node_modules/@fontsource/jetbrains-mono/700.css">
+<style>
+  :root {
+    --body: #e2e1db;
+    --rail: #d6d5cf;
+    --paper: #f7f6f2;
+    --key: #f4f4f1;
+    --ink: #121314;
+    --ink-2: #2e3135;
+    --ink-3: #45484c;
+    --ink-4: #6b6e72;
+    --on-ink: #f4f4f1;
+    --signal: #ff5a1f;
+    --ok: #15803d;
+    --screen: #0a0a0b;
+    --font: 'Geist Variable', sans-serif;
+    --mono: 'JetBrains Mono', monospace;
+    --dot: 'Doto', monospace;
+    --W: 1920px;
+    --H: 1080px;
+  }
+  body.v { --W: 1080px; --H: 1920px; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: var(--W); height: calc(var(--H) + 4px); overflow: hidden; background: #000; }
+  body { font-family: var(--font); color: var(--ink); -webkit-font-smoothing: antialiased; }
+  /* 4 px below the frame carry a colour-coded frame id (the renderer crops it). */
+  #marker { position: absolute; left: 0; top: var(--H); width: 16px; height: 4px; background: #000; }
+  #frame { position: absolute; inset: 0 0 auto 0; width: var(--W); height: var(--H); overflow: hidden; background: #000; }
+  #shots { position: absolute; inset: 0; z-index: 0; }
+  .abs { position: absolute; left: 0; top: 0; }
+  .layer { position: absolute; inset: 0; }
+
+  /* ---------- light world: the device's chassis, with a faint dot grid ---------- */
+  #bg {
+    background:
+      radial-gradient(circle at 50% -10%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 60%),
+      radial-gradient(rgba(18, 19, 20, 0.11) 1.3px, transparent 1.6px) 0 0 / 28px 28px,
+      var(--body);
+  }
+  #bgShade { background: radial-gradient(ellipse at 50% 55%, rgba(0, 0, 0, 0) 55%, rgba(18, 19, 20, 0.16) 100%); }
+
+  /* ---------- the app window (1280x800 CSS px, as captured) ---------- */
+  #stage { perspective: 2200px; perspective-origin: 50% 40%; }
+  #rig { transform-origin: 50% 50%; transform-style: preserve-3d; }
+  #win {
+    position: absolute; left: 0; top: 0; width: 1280px; height: 800px;
+    transform-origin: 0 0; border-radius: 10px;
+    box-shadow: 0 0 0 1px rgba(18, 19, 20, 0.32), 0 2px 0 rgba(18, 19, 20, 0.25), 0 26px 60px rgba(18, 19, 20, 0.26), 0 8px 18px rgba(18, 19, 20, 0.14);
+    overflow: hidden; background: var(--body);
+  }
+  #win img.shot { position: absolute; left: 0; top: 0; width: 1280px; height: 800px; display: none; }
+  .sprite { position: absolute; overflow: hidden; display: none; }
+  .sprite img { position: absolute; width: 1280px; height: 800px; }
+
+  /* Live terminal drawn over the captured one (same font, cell size and colours as xterm). */
+  #vt {
+    position: absolute; display: none; background: var(--screen); overflow: hidden;
+    font: 14px/1 var(--mono); color: #e4e4e7; white-space: pre;
+  }
+  #vt .row { position: absolute; left: 0; height: 21.6667px; line-height: 21.6667px; }
+  .vt-g { color: #4ade80; font-weight: 700; } .vt-b { color: #60a5fa; font-weight: 700; } .vt-r { color: #f87171; }
+  .vt-y { color: #facc15; } .vt-m { color: #c084fc; } .vt-d { color: #8a8a93; } .vt-ok { color: #4ade80; }
+  .vt-w { color: #fafafa; font-weight: 700; } .vt-c { color: #22d3ee; }
+  .vt-cur { display: inline-block; width: 2px; height: 17px; vertical-align: -3px; background: var(--signal); }
+  .bar { display: inline-block; vertical-align: -2px; height: 13px; background: rgba(255, 255, 255, 0.1); border-radius: 2px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: repeating-linear-gradient(90deg, #4ade80 0 6px, transparent 6px 8.4px); }
+  .vt-mask { position: absolute; background: var(--screen); }
+
+  /* The reconnect banner (same look as .s-banner in the app). */
+  #banner {
+    position: absolute; display: none; align-items: center; gap: 10px; height: 40px; padding: 0 8px 0 16px;
+    border: 1.5px solid var(--ink); border-radius: 12px; background: var(--ink); color: var(--on-ink);
+    box-shadow: 0 4px 0 var(--ink), 0 22px 48px rgba(18, 19, 20, 0.22);
+    font: 600 13.5px var(--font); white-space: nowrap; transform-origin: 50% 0;
+  }
+  #banner .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255, 90, 31, 0.25); border-top-color: var(--signal); }
+  #banner .btn { height: 28px; padding: 0 10px; border-radius: 8px; background: var(--signal); color: var(--ink); display: flex; align-items: center; font-weight: 600; }
+  #banner.ok { background: #0f3d22; border-color: #0f3d22; box-shadow: 0 4px 0 #0f3d22, 0 22px 48px rgba(18, 19, 20, 0.22); }
+
+  /* The dragged file. */
+  #ghost {
+    position: absolute; display: none; align-items: center; gap: 10px; padding: 9px 14px 9px 10px;
+    border-radius: 10px; background: var(--paper); border: 1.5px solid var(--ink); box-shadow: 0 3px 0 var(--ink), 0 18px 40px rgba(18, 19, 20, 0.25);
+    font: 600 14px var(--font); white-space: nowrap;
+  }
+  #ghost .gz { width: 26px; height: 26px; border-radius: 6px; background: var(--signal); color: var(--ink); font: 700 9px var(--mono); display: grid; place-items: center; }
+
+  /* ---------- overlays in frame coordinates ---------- */
+  #shade { position: absolute; border-radius: 14px; box-shadow: 0 0 0 4000px rgba(18, 19, 20, 0.5); display: none; }
+  .ring { position: absolute; border: 3px solid var(--signal); border-radius: 12px; display: none; box-shadow: 0 0 0 6px rgba(255, 90, 31, 0.18); }
+  #cursor { position: absolute; width: 30px; height: 30px; display: none; transform-origin: 3px 3px; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.35)); }
+  #ripple { position: absolute; border-radius: 50%; border: 3px solid var(--signal); display: none; }
+
+  /* Captions are keys: a black key for the claim, a light key for the detail. */
+  .cap { position: absolute; display: none; transform-origin: 0 100%; }
+  .cap .k1 {
+    display: inline-block; padding: 16px 30px 19px; border-radius: 18px; background: var(--paper); color: var(--ink);
+    border: 3px solid var(--ink); font: 720 58px/1.08 var(--font); letter-spacing: -0.028em;
+    box-shadow: 0 7px 0 var(--ink), 0 30px 60px rgba(18, 19, 20, 0.28); white-space: nowrap;
+  }
+  .cap .k2 {
+    display: inline-block; margin-top: 18px; padding: 12px 22px 13px; border-radius: 14px; background: var(--ink); color: var(--on-ink);
+    border: 2px solid var(--ink); font: 540 28px/1.25 var(--font); letter-spacing: -0.01em;
+    box-shadow: 0 0 0 2px rgba(247, 246, 242, 0.9), 0 22px 44px rgba(18, 19, 20, 0.25); white-space: nowrap;
+  }
+  .cap em { font-style: normal; color: #f0501a; }
+  .cap .k2 em { color: #ff7a45; }
+  .cap .line { display: block; overflow: hidden; }
+  .cap .line > span { display: inline-block; }
+  .tag {
+    display: inline-flex; align-items: center; gap: 12px; padding: 9px 16px 10px 14px; border-radius: 12px; background: var(--ink); color: var(--on-ink);
+    font: 900 30px/1 var(--dot); letter-spacing: 0.06em; box-shadow: 0 0 0 2px rgba(247, 246, 242, 0.9), 0 14px 30px rgba(18, 19, 20, 0.25);
+  }
+  .tag i { width: 12px; height: 12px; border-radius: 50%; background: var(--signal); }
+
+  /* ---------- act 1: an ordinary SSH window that loses the link ---------- */
+  #dark { background: radial-gradient(ellipse at 50% 45%, #17181b 0%, #070708 70%); display: none; }
+  #oldwin {
+    position: absolute; width: 1560px; height: 860px; left: 180px; top: 110px; border-radius: 10px; overflow: hidden;
+    background: #0c0c0d; box-shadow: 0 0 0 1px #2a2b2f, 0 40px 120px rgba(0, 0, 0, 0.8); transform-origin: 50% 50%;
+  }
+  #oldwin .tb { height: 48px; background: #1d1e21; display: flex; align-items: center; padding: 0 0 0 20px; color: #9a9aa2; font: 500 19px var(--font); }
+  #oldwin .tb .sp { flex: 1; }
+  #oldwin .tb b { width: 62px; height: 48px; display: grid; place-items: center; font: 400 18px var(--font); color: #8a8a92; }
+  .oldvt { position: absolute; left: 36px; top: 76px; right: 30px; bottom: 30px; font: 30px/1.6 var(--mono); color: #c9c9cf; white-space: pre; }
+  .oldvt .p { color: #7ee787; } .oldvt .r { color: #ff6b6b; } .oldvt .m { color: #6e6e78; } .oldvt .ok { color: #7ee787; }
+  .oldvt .cur { display: inline-block; width: 17px; height: 36px; vertical-align: -7px; background: #c9c9cf; }
+  .oldvt .bar { height: 26px; vertical-align: -4px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); }
+  .oldvt .bar > i { background: repeating-linear-gradient(90deg, #c9c9cf 0 14px, transparent 14px 18px); }
+  #tear { position: absolute; left: 0; right: 0; height: 0; background: rgba(255, 255, 255, 0.0); display: none; mix-blend-mode: screen; }
+  .slice { position: absolute; left: 0; right: 0; overflow: hidden; display: none; }
+  .bigline { position: absolute; left: 0; right: 0; text-align: center; color: #f4f4f1; font: 760 118px/1 var(--font); letter-spacing: -0.035em; display: none; }
+  .bigline em { font-style: normal; color: var(--signal); }
+
+  /* ---------- logo ---------- */
+  #reveal { position: absolute; border-radius: 50%; background: var(--body); display: none; }
+  #logo { position: absolute; display: none; }
+  #logo .word { position: absolute; font: 900 300px/1 var(--dot); color: var(--ink); letter-spacing: 0.02em; white-space: nowrap; }
+  #dotL { position: absolute; border-radius: 50%; background: var(--signal); display: none; }
+  #tagline { position: absolute; left: 0; right: 0; text-align: center; font: 640 64px/1.1 var(--font); letter-spacing: -0.03em; color: var(--ink); display: none; }
+  #tagline em { font-style: normal; color: var(--signal); }
+  #subline { position: absolute; left: 0; right: 0; text-align: center; font: 520 30px var(--font); color: var(--ink-3); display: none; }
+
+  /* ---------- outro ---------- */
+  #wall { display: none; perspective: 1800px; }
+  #wall .tile { position: absolute; width: 640px; height: 400px; border-radius: 8px; overflow: hidden; box-shadow: 0 0 0 1px rgba(18, 19, 20, 0.3), 0 20px 40px rgba(18, 19, 20, 0.25); }
+  #wall .tile img { width: 100%; height: 100%; display: block; }
+  #chips { position: absolute; left: 0; right: 0; display: none; justify-content: center; gap: 22px; }
+  #chips .chip {
+    padding: 14px 24px 15px; border-radius: 14px; background: var(--key); border: 2px solid var(--ink); box-shadow: 0 4px 0 var(--ink);
+    font: 620 30px var(--font); letter-spacing: -0.01em; color: var(--ink); white-space: nowrap;
+  }
+  #chips .chip.on { background: var(--signal); }
+  #cta { position: absolute; left: 0; right: 0; display: none; justify-content: center; align-items: center; gap: 26px; }
+  #cta .url { font: 700 40px var(--mono); color: var(--ink); letter-spacing: -0.01em; }
+  #cta .dl {
+    display: flex; align-items: center; gap: 12px; padding: 16px 28px 17px; border-radius: 16px; background: var(--signal); color: var(--ink);
+    border: 2px solid var(--ink); box-shadow: 0 5px 0 var(--ink); font: 700 34px var(--font);
+  }
+  #fadeK { background: #000; display: none; }
+
+  /* ---------- 9:16 ---------- */
+  body.v #oldwin { width: 1010px; height: 1300px; left: 35px; top: 310px; }
+  body.v .oldvt { font-size: 23px; }
+  body.v .bigline { font-size: 92px; }
+  body.v #logo .word { font-size: 230px; }
+  body.v #tagline { font-size: 56px; }
+  body.v #subline { font-size: 30px; }
+  body.v .cap { right: 60px; }
+  body.v .cap .k1 { font-size: 56px; white-space: normal; }
+  body.v .cap .k2 { font-size: 31px; white-space: normal; }
+  body.v #chips { flex-wrap: wrap; padding: 0 70px; }
+  body.v #cta { flex-direction: column; }
+  body.v #cta .url { font-size: 38px; }
+</style>
+</head>
+<body>
+<div id="frame">
+  <div id="bg" class="layer"></div>
+  <div id="bgShade" class="layer"></div>
+  <div id="wall" class="layer"></div>
+  <div id="stage" class="layer"><div id="rig" class="layer">
+    <div id="win">
+      <div id="shots"></div>
+      <div id="vt"></div>
+      <div id="sprites"></div>
+      <div id="banner"><span class="spin"></span><span class="txt"></span><span class="btn">Hozir ulash</span></div>
+      <div id="ghost"><span class="gz">.gz</span><span>backup-2026-11.tar.gz</span></div>
+    </div>
+  </div></div>
+  <div id="shade"></div>
+  <div id="rings"></div>
+  <div id="ripple"></div>
+  <svg id="cursor" viewBox="0 0 30 30"><path d="M3 2.5 L3 24 L8.6 18.8 L12.6 27.4 L16.4 25.7 L12.5 17.3 L20 17.1 Z" fill="#fff" stroke="#121314" stroke-width="1.6" stroke-linejoin="round"/></svg>
+  <div id="caps"></div>
+
+  <div id="reveal"></div>
+  <div id="logo"><div class="word">pult</div></div>
+  <div id="dotL"></div>
+  <div id="tagline">Butun server — bitta <em>pult</em>da.</div>
+  <div id="subline">SSH terminal, fayllar va server boshqaruvi · Windows uchun</div>
+  <div id="chips"></div>
+  <div id="cta"><span class="url">github.com/sheraliyz/Pult</span><span class="dl">Yuklab olish</span></div>
+
+  <div id="dark" class="layer">
+    <div id="oldwin"><div class="tb"><span>root@203.0.113.10 — ssh</span><span class="sp"></span><b>—</b><b>☐</b><b>✕</b></div><div id="oldvt" class="oldvt"></div></div>
+    <div id="slices"></div>
+    <div class="bigline" id="big1">Internet uzildi.</div>
+    <div class="bigline" id="big2">Ish <em>yarim yo‘lda</em> qoldi.</div>
+  </div>
+  <div id="fadeK" class="layer"></div>
+</div>
+<div id="marker"></div>
+<svg width="0" height="0" style="position:absolute"><filter id="mb" x="-20%" y="0" width="140%" height="100%"><feGaussianBlur id="mbg" stdDeviation="0 0"/></filter></svg>
+<script src="promo.js"></script>
+</body>
+</html>
