@@ -198,6 +198,9 @@ const DEFAULT_SETTINGS = {
   agentUsage: true,
   agentNotify: true,
   shiftEnterNewline: true,
+  claudeView: 'chat', // chat: Claude Code opens as a chat window · terminal: the classic TUI
+  chatModel: null, // model for new chats (null = the server's default)
+  chatMode: 'default', // permission mode for new chats
   claudeCmd: 'claude',
   agyCmd: 'agy',
 };

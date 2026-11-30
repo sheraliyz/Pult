@@ -122,6 +122,29 @@ resurs olayotgan jarayonlar chiqadi (keragini to‘xtatish mumkin).
 
 Serverda [Claude Code](https://code.claude.com) (`claude`) yoki Antigravity CLI (`agy`) o‘rnatilgan bo‘lsa, Pult ularni o‘zi topadi.
 
+### Claude Code chat oynasida
+
+**AI agent → Claude Code** endi Claude Code’ni terminalda emas, desktop ilovadagidek **chat oynasida** ochadi:
+
+- Claude javoblari chiroyli matn: sarlavhalar, ro‘yxatlar, jadvallar, **Nusxa** tugmali kod bloklari.
+- Har bir qadam (buyruq, fayl o‘qish, tahrir, ish rejasi) yig‘iladigan kartada; tahrirlar qizil/yashil diff bilan.
+- **Ruxsat** va **savollar** kartada: **Ruxsat berish**, **Doim ruxsat**, **Rad etish**; savolga variantni bosib javob berasiz.
+- **Rasmlar chatda ko‘rinadi:** `Ctrl+V`, sudrab tashlash yoki **+** tugmasi. Rasm Claude’ga to‘g‘ridan-to‘g‘ri boradi
+  (yo‘l emas), siz yuborgan rasm ham, Claude ko‘rgan skrinshot ham suhbat ichida turadi; bosilsa kattalashadi.
+- Pastda model (Opus, Sonnet, Haiku) va ruxsat rejimi (ruxsat so‘rasin, tahrirlarga ruxsat, reja, hammasiga ruxsat);
+  ishlayotganda **■** yoki `Esc` — to‘xtatish.
+- **Aloqa uzilsa ham Claude ishlashda davom etadi.** Chat serverda alohida jarayonda ishlaydi (`~/.pult/chats`);
+  Pult qayta ulanganda yoki qayta ochilganda chat o‘z tarixi bilan qaytadi. **Chatlar** — avvalgi suhbatlar ro‘yxati.
+- **Terminalda** tugmasi xuddi shu suhbatni odatdagi `claude --resume` ekranida ochadi.
+- Odatdagi terminal ko‘rinishi kerak bo‘lsa: menyuda **Claude — terminalda** yoki Sozlamalar → AI agentlar →
+  **Claude Code ochilganda: Terminal**.
+
+![Claude Code chat oynasida](docs/claude-chat.png)
+
+![Claude savol beryapti](docs/claude-chat-ask.png)
+
+### Terminaldagi Claude Code
+
 - **Ruxsatga shu yerdan javob berasiz.** Claude buyruq bajarish uchun ruxsat so‘rasa, terminal tepasida
   **Ruxsat berish** va **Rad etish** tugmalari chiqadi. Claude boshqa terminalda so‘rasa, so‘nggi qatorlari bilan kartochka
   chiqadi: o‘sha terminalga o‘tmasdan javob berish mumkin.
@@ -136,8 +159,8 @@ Serverda [Claude Code](https://code.claude.com) (`claude`) yoki Antigravity CLI 
   status line skripti va hooklarni qo‘shadi (o‘zingizning status line’ingiz ishlashda davom etadi, eski fayl
   `settings.json.pult-backup` bo‘lib saqlanadi). **Uzish** hammasini avvalgi holatiga qaytaradi.
 - agy limitlari `agy -p /usage` orqali o‘zi olinadi.
-- **Bir bosishda ishga tushirish** (`Ctrl+Shift+A`): Claude Code yoki agy yangi terminalda, joriy papkada; oxirgi suhbatni
-  davom ettirish ham bor. Fayllarda papka ustida o‘ng tugma → **Claude Code’ni shu yerda ochish**.
+- **Bir bosishda ishga tushirish** (`Ctrl+Shift+A`): Claude Code (chat oynasida yoki terminalda) yoki agy, joriy papkada;
+  oxirgi suhbatni davom ettirish ham bor. Fayllarda papka ustida o‘ng tugma → **Claude Code’ni shu yerda ochish**.
 - **Skrinshot va fayllar:** rasmni `Ctrl+V` bilan qo‘ysangiz yoki faylni terminalga sudrab tashlasangiz, u serverdagi
   `~/.pult/uploads` ga yuklanadi va yo‘li yoziladi. `Shift+Enter` — yubormasdan yangi qator.
 
@@ -201,7 +224,7 @@ npm run mock       # sinov uchun lokal SSH server: 127.0.0.1:2222, demo/demo
 npm run dist       # o‘rnatuvchi va portable .exe → dist/
 ```
 
-Sinov serverida soxta `claude`, `agy`, systemd xizmatlari, Docker konteynerlari, disk va loglar bor: Pult’ning hamma
+Sinov serverida soxta `claude` (chat uchun `dev/fake-claude.js`; `MOCK_REAL_CLAUDE=<yo‘l>` bilan haqiqiysi), `agy`, systemd xizmatlari, Docker konteynerlari, disk va loglar bor: Pult’ning hamma
 qismini haqiqiy serversiz sinash mumkin. Linux’da `.exe` yig‘ish uchun `wine` va `wine32` kerak.
 
 Boshqa vositalar (`MOCK_ROOT=<papka>` bilan, sinov serveri ishlab turganda):
@@ -209,6 +232,7 @@ Boshqa vositalar (`MOCK_ROOT=<papka>` bilan, sinov serveri ishlab turganda):
 ```bash
 node dev/xfer-test.js <papka>    # fayl uzatish: aloqa uzilganda davom etishi va baytma-bayt to‘g‘riligi
 node dev/agents-test.js          # AI agentlar: aniqlash, status line, limitlar
+node dev/chat-test.js            # Claude chat: runner, xabar, ruxsat, to‘xtatish, tarix, --resume
 node dev/fsops-test.js           # serverdagi fayl amallari
 xvfb-run electron dev/shot.js <ssenariy> <papka> --no-sandbox   # avtomatik ekran rasmlari
 ```

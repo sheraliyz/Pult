@@ -91,7 +91,80 @@ const XFER = (done, speed, state = 'running') =>
   `(window.__pult.transfers.update(${JSON.stringify({ id: 'promo-up', kind: 'upload', name: 'backup-2026-11.tar.gz', state, totalBytes: 1240000000, doneBytes: Math.round(1240000000 * done), speed, totalFiles: 1, doneFiles: state === 'done' ? 1 : 0 })}), 0)`;
 const ASK = '\r\n\x1b[32m●\x1b[0m Bash(npm test)\r\n  \x1b[2m└ Run the test suite\x1b[0m\r\n\r\nDo you want to proceed?\r\n\x1b[38;5;209m❯ 1. Yes\x1b[0m   2. No\r\n';
 
+const CHAT = 'window.__pult.activeSession().active';
+const CHAT_SEND = (text) => `(() => { const v = ${CHAT}; v.input.value = ${JSON.stringify(text)}; v.autosize(); v.submit(); return 0; })()`;
+const SCROLL_TOP = `(() => { const v = ${CHAT}; v.stick = false; v.scroller.scrollTop = 0; return 0; })()`;
+const SCROLL_END = `(() => { const v = ${CHAT}; v.stick = true; v.scroller.scrollTop = 1e9; return 0; })()`;
+
 const SCENARIOS = {
+  // Claude Code as a chat (needs the mock: dev/fake-claude.js plays Claude).
+  // The real Claude Code behind the mock (MOCK_REAL_CLAUDE=…): a Bash permission, then the answer.
+  'chat-real': [
+    { js: OPEN_DEMO },
+    { wait: 3000 },
+    { js: 'Object.assign(window.__pult.settings, { chatModel: "haiku", chatMode: "acceptEdits" }); window.__pult.activeSession().openChat().then(() => 0)' },
+    { wait: 1500 },
+    { js: CHAT_SEND('Bash bilan `ls -la` ni ishga tushir, keyin nechta element borligini bitta gapda ayt.') },
+    { wait: 20000 },
+    { shot: 'chat-real-ask' },
+    { js: 'document.querySelector(".cx-card-perm .cx-btn.primary")?.click()' },
+    { wait: 20000 },
+    { js: SCROLL_END },
+    { wait: 300 },
+    { shot: 'chat-real-done' },
+  ],
+  'chat-real-perm': [
+    { js: OPEN_DEMO },
+    { wait: 3000 },
+    { js: 'Object.assign(window.__pult.settings, { chatModel: "haiku" }); window.__pult.activeSession().openChat().then((v) => v.setMode("default")).then(() => 0)' },
+    { wait: 1500 },
+    { js: CHAT_SEND('Bash bilan `touch pult-sinov.txt` buyrug‘ini ishga tushir. Boshqa hech narsa qilma.') },
+    { wait: 18000 },
+    { shot: 'chat-real-perm' },
+    { js: 'document.querySelector(".cx-card-perm .cx-btn.primary")?.click()' },
+    { wait: 15000 },
+    { js: SCROLL_END },
+    { wait: 300 },
+    { shot: 'chat-real-perm-done' },
+  ],
+  'chat-menu': [{ js: OPEN_DEMO }, { wait: 3500 }, { js: 'window.__pult.activeSession().openAgentMenu()' }, { wait: 400 }, { shot: 'chat-menu' }],
+  // Pult opened again: chats still running on the server come back with their history.
+  'chat-restore': [{ js: OPEN_DEMO }, { wait: 4500 }, { js: 'window.__pult.activeSession().select(window.__pult.activeSession().shells.find((v) => v.kind === "chat"))' }, { wait: 600 }, { js: SCROLL_END }, { wait: 400 }, { shot: 'chat-restore' }],
+  chat: [
+    { js: OPEN_DEMO },
+    { wait: 3000 },
+    { js: 'window.__pult.activeSession().openChat().then(() => 0)' },
+    { wait: 1800 },
+    { shot: 'chat-empty' },
+    { js: CHAT_SEND('API ga /health manzilini qo‘sh, port muhitdan olinsin') },
+    { wait: 5200 },
+    { shot: 'chat-permission' },
+    { js: 'document.querySelector(".cx-card-perm .cx-btn.primary").click()' },
+    { wait: 6500 },
+    { js: SCROLL_END },
+    { wait: 300 },
+    { shot: 'chat-answer' },
+    { js: `(() => { const v = ${CHAT}; v.stick = false; const t = v.list.querySelector('.cx-tool.tool-Edit'); v.scroller.scrollTop = t.offsetTop - 140; return 0; })()` },
+    { wait: 300 },
+    { shot: 'chat-tools' },
+    { js: SCROLL_END },
+    { js: CHAT_SEND('Endi serverga joylaymizmi? Qaysi muhitga — savol ber') },
+    { wait: 2600 },
+    { shot: 'chat-question' },
+    { js: 'document.querySelector(".cx-card-ask .cx-opt").click()' },
+    { wait: 200 },
+    { js: 'document.querySelector(".cx-card-ask .cx-btn.primary").click()' },
+    { wait: 2500 },
+    { js: `fetch('/assets/icon.png').then((r) => r.blob()).then((b) => ${CHAT}.addFiles([new File([b], 'pult.png', { type: 'image/png' })])).then(() => 0)` },
+    { js: `(() => { const v = ${CHAT}; v.input.value = 'Bu rasmda nima bor?'; v.autosize(); return 0; })()` },
+    { wait: 500 },
+    { shot: 'chat-attach' },
+    { js: `${CHAT}.submit().then(() => 0)` },
+    { wait: 3500 },
+    { js: SCROLL_END },
+    { wait: 300 },
+    { shot: 'chat-image' },
+  ],
   empty: [{ shot: 'empty' }],
   home: [{ shot: 'home' }],
   form: [
