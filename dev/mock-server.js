@@ -553,6 +553,44 @@ function runReal(stream, cmd) {
   });
 }
 
+/* ---------------- Claude Code chats ---------------- */
+
+// The chat scripts are plain POSIX sh: run them with HOME inside MOCK_ROOT
+// (paths in the script and in its output are mapped both ways). `claude` is
+// dev/fake-claude.js, put on PATH via ~/.local/bin.
+const REAL_HOME = path.join(ROOT, 'home', 'demo');
+function seedFakeClaude() {
+  const bin = path.join(REAL_HOME, '.local', 'bin', 'claude');
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  // MOCK_REAL_CLAUDE=<path>: the real Claude Code (with the real HOME for its login) instead of the stand-in.
+  const real = process.env.MOCK_REAL_CLAUDE;
+  const body = real ? `HOME=${JSON.stringify(os.homedir())} exec ${JSON.stringify(real)} "$@"` : `exec node ${JSON.stringify(path.join(__dirname, 'fake-claude.js'))} "$@"`;
+  fs.writeFileSync(bin, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+}
+
+seedFakeClaude();
+
+function runChat(stream, cmd) {
+  const { spawn } = require('child_process');
+  const script = cmd.split(HOME).join(REAL_HOME);
+  const p = spawn('/bin/sh', ['-c', script], { env: { ...process.env, HOME: REAL_HOME, MOCK_ROOT_STRIP: ROOT } });
+  const back = (d) => Buffer.from(d.toString('utf8').split(REAL_HOME).join(HOME), 'utf8');
+  p.stdout.on('data', (d) => stream.write(back(d)));
+  p.stderr.on('data', (d) => stream.stderr.write(back(d)));
+  stream.on('data', (d) => p.stdin.write(d));
+  stream.on('end', () => p.stdin.end());
+  stream.on('close', () => p.stdin.destroyed || p.stdin.end());
+  p.stdin.on('error', () => {});
+  p.on('close', (code) => {
+    try {
+      stream.exit(code ?? 1);
+      stream.end();
+    } catch {
+      // the client went away
+    }
+  });
+}
+
 /* ---------------- security check and apt updates ---------------- */
 
 const MOCK_SEC = { password: 'yes', root: 'yes', dropin: false, f2b: false, auto: false, reboot: true };
@@ -836,6 +874,8 @@ new Server({ hostKeys: [hostKey] }, (client, info) => {
         // The app runs everything as `sh -c '<script>'`: match on the script itself.
         const cmd = /^sh -c '.*'$/s.test(info.command) ? info.command.slice(7, -1).replace(/'\\''/g, "'") : info.command;
         if (cmd.includes('while IFS= read -r l')) return runMonitor(stream);
+        // Claude Code chats (src/main/chat.js) run for real against MOCK_ROOT, with dev/fake-claude.js as `claude`.
+        if (/\.pult\/chats|pult-chat v|claude-chat/.test(cmd) && !MOCK_SH) return runChat(stream, cmd);
         if (cmd.includes('ls -F')) {
           stream.write('T\n');
           stream.write(`H ${HOME}\n`);

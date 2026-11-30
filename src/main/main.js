@@ -19,6 +19,7 @@ const store = require('./store');
 const { Connection } = require('./connection');
 const { TransferManager } = require('./transfers');
 const { AgentWatch, stamp } = require('./agents');
+const { ChatHub } = require('./chat');
 const { Tunnels } = require('./tunnels');
 const system = require('./system');
 const { LocalEdits } = require('./localedit');
@@ -338,6 +339,8 @@ handle('conn:open', async (connId, serverId) => {
   const agents = new AgentWatch(c, { usage: store.getSettings().agentUsage !== false });
   agentWatches.set(connId, agents);
   agents.on('update', (s) => send('agents', connId, s));
+  const chats = new ChatHub(c, { claudePath: () => agents.claude.path, claudeCmd: () => customClaudeCmd() });
+  chatHubs.set(connId, chats);
   const tunnels = new Tunnels(c);
   tunnelSets.set(connId, tunnels);
   tunnels.on('update', (list) => send('tun:update', connId, list));
@@ -353,6 +356,8 @@ handle('conn:open', async (connId, serverId) => {
       connections.delete(connId);
       agents.dispose();
       agentWatches.delete(connId);
+      chats.dispose();
+      chatHubs.delete(connId);
       tunnels.closeAll();
       tunnelSets.delete(connId);
       localEdits.dropConnection(connId);
@@ -663,6 +668,37 @@ function agentsOf(connId) {
   if (!a) throw new Error('Ulanish topilmadi');
   return a;
 }
+
+/* ---------------- IPC: Claude Code chat (src/main/chat.js) ---------------- */
+
+const chatHubs = new Map();
+function chatsOf(connId) {
+  const c = chatHubs.get(connId);
+  if (!c) throw new Error('Ulanish topilmadi');
+  return c;
+}
+/** Settings → "Claude buyrug‘i" when it is a plain path or name (chat needs a binary, not a shell line). */
+function customClaudeCmd() {
+  const cmd = String(store.getSettings().claudeCmd || '').trim();
+  return /^[\w@%+=:,./~-]+$/.test(cmd) && cmd !== 'claude' ? cmd : null;
+}
+
+handle('chat:list', (connId) => chatsOf(connId).list());
+handle('chat:create', (connId, opts) => chatsOf(connId).create(opts || {}));
+handle('chat:update', (connId, id, patch) => chatsOf(connId).update(id, patch || {}));
+handle('chat:send', (connId, id, obj, opts) => chatsOf(connId).send(id, obj, opts || {}));
+handle('chat:start', (connId, id) => chatsOf(connId).start(id));
+handle('chat:alive', (connId, id) => chatsOf(connId).alive(id));
+handle('chat:stop', (connId, id) => chatsOf(connId).stop(id));
+handle('chat:remove', (connId, id) => chatsOf(connId).remove(id));
+handle('chat:errors', (connId, id) => chatsOf(connId).errors(id));
+handle('chat:follow', (connId, id) =>
+  chatsOf(connId).follow(id, {
+    onData: (text) => send('chat:data', connId, id, text),
+    onEnd: (code) => send('chat:end', connId, id, code),
+  }),
+);
+handle('chat:unfollow', (connId, id) => chatHubs.get(connId)?.unfollow(id));
 
 handle('agents:get', (connId) => agentsOf(connId).publicState());
 handle('agents:detect', async (connId) => {

@@ -4,8 +4,9 @@ import { call } from './api.js';
 import { h, icon, clear, shellQuote, initials, fmt } from './dom.js';
 
 const fmtBytes = (n) => fmt.bytes(n);
-import { menu, toast, confirmDialog } from './ui.js';
+import { menu, toast, confirmDialog, inputDialog } from './ui.js';
 import { TermView } from './terminal.js';
+import { ChatView } from './chat.js';
 import { FilesView } from './files.js';
 import { SystemView } from './system.js';
 import { describeError } from './errors.js';
@@ -203,6 +204,11 @@ export class Session {
       return;
     }
     const i = this.shells.indexOf(v);
+    if (v.kind === 'chat') {
+      this.renderChatHead(v, i);
+      this.renderWaiting();
+      return;
+    }
     const agent = this.agentOf(v);
     const pane = v.attach ? this.agents?.panes?.[v.attach] : null;
     const task = cleanTitle(agent ? pane?.title : v.title);
@@ -222,6 +228,7 @@ export class Session {
 
   /** Claude waits for a permission answer in this terminal (and it is not answered yet). */
   claudeAsks(view) {
+    if (view?.kind === 'chat') return null; // the chat has its own cards
     const cs = this.claudeState(view);
     if (!cs || cs.state !== 'wait') return null;
     if (cs.kind !== 'permission_prompt' && !/permission/i.test(cs.message || '')) return null;
@@ -322,6 +329,7 @@ export class Session {
       if (first) this.onFirstReady();
       else if (prev !== 'ready') {
         this.files?.refresh();
+        for (const v of this.shells) if (v.kind === 'chat') v.refollow();
       }
       this.dropped = false;
     } else if (s.state === 'reconnecting' && prev === 'ready') {
@@ -347,6 +355,7 @@ export class Session {
     } else {
       await this.addShell(null, false);
     }
+    await this.restoreChats();
     this.select(this.shells[0]);
     if (this.mode === 'files' || this.mode === 'split') this.ensureFiles();
     if (this.mode === 'system') this.ensureSystem().show();
@@ -555,7 +564,8 @@ export class Session {
     if (confirm && !(await this.confirmCloseShell(view))) return;
     if (!this.shells.includes(view)) return;
     this.removeShell(view);
-    await call('shell:close', this.id, view.id, { kill: true }).catch(() => {});
+    if (view.kind === 'chat') await this.closeChat(view);
+    else await call('shell:close', this.id, view.id, { kill: true }).catch(() => {});
     if (!this.shells.length && this.state.state === 'ready') {
       if (this.mode === 'files') return;
       await this.addShell();
@@ -564,6 +574,7 @@ export class Session {
 
   /** Closing kills the tmux session: ask first if a program (Claude Code, vim, a build…) runs in it. */
   async confirmCloseShell(view) {
+    if (view.kind === 'chat') return this.confirmCloseChat(view);
     if (view.exited || !view.persistent || !view.attach) return true;
     const pane = this.agents?.panes?.[view.attach];
     const cmd = String(pane?.command || '').replace(/^-/, '').trim();
@@ -583,6 +594,7 @@ export class Session {
     if (i < 0) return;
     this.shells.splice(i, 1);
     this.app.unregisterShell(view);
+    if (view.kind === 'chat') this.app.unregisterChat(this.id, view);
     view.dispose();
     if (this.active === view) {
       this.active = null;
@@ -631,8 +643,15 @@ export class Session {
           { label: 'Yangi terminal', icon: 'plus', hint: 'Ctrl+Shift+T', onClick: () => this.addShell() },
           ...(this.hasAgents() ? ['-', ...agentMenuItems(this, { resume: false })] : []),
           '-',
-          { label: 'Qidirish', icon: 'search', hint: 'Ctrl+Shift+F', onClick: () => (this.select(s), s.openSearch()) },
-          { label: 'Ekranni tozalash', icon: 'refresh', onClick: () => s.term.clear() },
+          ...(s.kind === 'chat'
+            ? [
+                { label: 'Nomini o‘zgartirish', icon: 'pencil', onClick: () => this.renameChat(s) },
+                { label: 'Terminalda ochish', icon: 'terminal', onClick: () => this.chatToTerminal(s) },
+              ]
+            : [
+                { label: 'Qidirish', icon: 'search', hint: 'Ctrl+Shift+F', onClick: () => (this.select(s), s.openSearch()) },
+                { label: 'Ekranni tozalash', icon: 'refresh', onClick: () => s.term.clear() },
+              ]),
           '-',
           { label: 'Yopish', icon: 'x', hint: 'Ctrl+Shift+W', danger: true, onClick: () => this.closeShell(s) },
         ]);
@@ -705,6 +724,7 @@ export class Session {
    * { state: 'work' | 'wait' | 'done', message, t } or null.
    */
   claudeState(view) {
+    if (view?.kind === 'chat') return view.chatState();
     const ev = view?.attach ? this.agents?.claude?.events?.[view.attach] : null;
     if (!ev || ev.e === 'end' || this.agentOf(view) !== 'claude') return null;
     const state = ev.e === 'wait' ? 'wait' : ev.e === 'done' ? 'done' : 'work';
@@ -713,10 +733,15 @@ export class Session {
 
   /** 'claude' | 'agy' | null — what runs in this terminal right now. */
   agentOf(view) {
+    if (view?.kind === 'chat') return 'claude';
     return (view?.attach && this.agents?.panes?.[view.attach]?.agent) || null;
   }
 
   shellTip(view, i) {
+    if (view.kind === 'chat') {
+      const cs = view.chatState();
+      return ['Claude Code · chat', view.title, cs && (cs.state === 'wait' ? cs.message : cs.state === 'done' ? 'tugadi' : 'ishlayapti')].filter(Boolean).join(' · ');
+    }
     const pane = view.attach ? this.agents?.panes?.[view.attach] : null;
     const agent = pane?.agent;
     if (!agent) return view.title || `Terminal ${i + 1}${view.persistent ? ' · tmux' : ''}`;
@@ -749,12 +774,16 @@ export class Session {
    * current terminal is (its working directory), so "AI → Claude Code" from a
    * project folder works on that project.
    */
-  async launchAgent(kind, { dir = null, resume = false } = {}) {
+  async launchAgent(kind, { dir = null, resume = false, terminal = false } = {}) {
     if (this.state.state !== 'ready') {
       toast('Server bilan aloqa yo‘q', 'err');
       return;
     }
     if (!dir) dir = (this.active?.attach && this.agents?.panes?.[this.active.attach]?.cwd) || null;
+    if (kind === 'claude' && !terminal && this.app.settings.claudeView !== 'terminal') {
+      if (resume) return this.resumeLastChat();
+      return this.openChat({ dir });
+    }
     if (this.mode === 'files') this.setMode('split');
     const view = await this.addShell();
     if (!view) return;
@@ -834,6 +863,182 @@ export class Session {
     this.tab.classList.toggle('attn', this.shells.some((s) => s.attention));
   }
 
+  /* ---------------- Claude Code chats (src/renderer/chat.js) ---------------- */
+
+  /** A chat tab for `meta` (from chat:list / chat:create); follows its output. */
+  async addChat(meta, focus = true) {
+    const existing = this.shells.find((v) => v.kind === 'chat' && v.chatId === meta.id);
+    if (existing) {
+      if (focus) this.select(existing);
+      return existing;
+    }
+    const view = new ChatView(this, uid('s'), this.app.settings, meta);
+    this.shells.push(view);
+    this.app.registerShell(view);
+    this.app.registerChat(this.id, view);
+    this.termStack.append(view.host);
+    this.renderShellTabs();
+    try {
+      await view.start();
+    } catch (err) {
+      toast(`Chat ochilmadi: ${err.message}`, 'err');
+    }
+    if (focus) this.select(view);
+    else this.renderShellTabs();
+    return view;
+  }
+
+  async openChat({ dir = null } = {}) {
+    if (this.mode === 'files' || this.mode === 'system') this.setMode(this.mode === 'files' ? 'split' : 'terminal');
+    try {
+      const meta = await call('chat:create', this.id, { cwd: dir, model: this.app.settings.chatModel || null, mode: this.app.settings.chatMode || 'default' });
+      return await this.addChat(meta, true);
+    } catch (err) {
+      toast(`Chat ochilmadi: ${err.message}`, 'err', 5000);
+      return null;
+    }
+  }
+
+  /** Chats still running on the server (or left open last time) come back as tabs. */
+  async restoreChats() {
+    let list = [];
+    try {
+      list = await call('chat:list', this.id);
+    } catch {
+      return;
+    }
+    this.chatList = list;
+    for (const meta of list.filter((c) => c.alive || (c.open && c.size > 0)).reverse()) await this.addChat(meta, false);
+  }
+
+  async listChats() {
+    try {
+      this.chatList = await call('chat:list', this.id);
+    } catch (err) {
+      toast(err.message, 'err');
+      this.chatList = [];
+    }
+    return this.chatList;
+  }
+
+  async resumeLastChat() {
+    const list = (await this.listChats()).filter((c) => c.size > 0);
+    if (!list.length) return this.openChat();
+    return this.addChat(list[0], true);
+  }
+
+  /** "Avvalgi chatlar": the chats kept on this server. */
+  async openChatHistory(anchor) {
+    const list = await this.listChats();
+    const r = (anchor || this.aiBtn).getBoundingClientRect();
+    const day = (t) => (t ? new Date(t).toLocaleString('uz-UZ', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+    const items = list.slice(0, 14).map((c) => ({
+      label: (c.title || 'Nomsiz chat').slice(0, 60),
+      hint: `${c.alive ? '● ' : ''}${day(c.updated || c.created)}`,
+      icon: 'claude',
+      onClick: () => this.addChat(c, true),
+    }));
+    menu(r.left, r.bottom + 4, [
+      { label: 'Yangi chat', icon: 'plus', onClick: () => this.openChat() },
+      '-',
+      ...(items.length ? items : [{ label: 'Hali chat yo‘q', disabled: true }]),
+      ...(list.length ? ['-', { label: 'Chatlarni tozalash…', icon: 'trash', danger: true, onClick: () => this.pruneChats(list) }] : []),
+    ]);
+  }
+
+  async pruneChats(list) {
+    const closed = list.filter((c) => !c.alive && !this.shells.some((v) => v.chatId === c.id));
+    if (!closed.length) {
+      toast('O‘chiriladigan yopiq chat yo‘q', 'info');
+      return;
+    }
+    const ok = await confirmDialog({
+      title: `${closed.length} ta yopiq chat o‘chirilsinmi?`,
+      message: 'Pult’dagi yozuvlari (~/.pult/chats) o‘chadi. Claude Code’ning o‘z tarixi (claude --resume) qoladi.',
+      confirm: 'O‘chirish',
+      danger: true,
+    });
+    if (!ok) return;
+    for (const c of closed) await call('chat:remove', this.id, c.id).catch(() => {});
+    toast(`${closed.length} ta chat o‘chirildi`, 'ok');
+  }
+
+  async confirmCloseChat(view) {
+    if (!view.running && !view.waiting) return true;
+    return confirmDialog({
+      title: 'Chat yopilsinmi?',
+      message: 'Claude hozir ishlayapti. Chat yopilsa, u to‘xtaydi. Suhbat saqlanadi: «AI agent → Avvalgi chatlar» dan qayta ochib, davom ettirasiz.',
+      confirm: 'Yopish',
+      danger: true,
+    });
+  }
+
+  async closeChat(view) {
+    this.app.unregisterChat(this.id, view);
+    await call('chat:stop', this.id, view.chatId).catch(() => {});
+    await call('chat:update', this.id, view.chatId, { open: false }).catch(() => {});
+  }
+
+  async renameChat(view) {
+    const v = await inputDialog({ title: 'Chat nomi', label: 'Nomi', value: view.title || '', confirm: 'Saqlash' });
+    if (v == null) return;
+    view.title = v.trim();
+    await call('chat:update', this.id, view.chatId, { title: view.title }).catch((e) => toast(e.message, 'err'));
+    this.renderShellTabs();
+  }
+
+  /** The same Claude session in a terminal (classic TUI). The chat's runner stops first: one Claude per session. */
+  async chatToTerminal(view) {
+    if (view.running) {
+      const ok = await confirmDialog({ title: 'Terminalda ochilsinmi?', message: 'Claude hozir ishlayapti — chatdagi jarayon to‘xtatiladi va shu suhbat terminalda davom etadi.', confirm: 'Ochish' });
+      if (!ok) return;
+    }
+    await call('chat:stop', this.id, view.chatId).catch(() => {});
+    const t = await this.addShell();
+    if (!t) return;
+    t.write(`${view.terminalCommand(agentCommand(this.app, 'claude'))}\r`);
+  }
+
+  renderChatHead(v, i) {
+    const cs = v.chatState();
+    const state = cs ? (cs.state === 'wait' ? cs.message : cs.state === 'done' ? 'tayyor' : 'ishlayapti') : null;
+    clear(
+      this.termHead,
+      h('span', { class: 'th-title' }, `Chat ${i + 1}`),
+      h('span', { class: `th-agent ${cs ? `th-${cs.state}` : ''}` }, icon('claude', 12), 'Claude Code', state && h('span', { class: 'th-state' }, ` · ${state}`)),
+      v.title && h('span', { class: 'th-task' }, v.title),
+      h('span', { class: 'grow' }),
+      h('button', { class: 'th-key', type: 'button', 'data-tip': 'Shu suhbatni terminalda (claude --resume) ochish', onclick: () => this.chatToTerminal(v) }, icon('terminal', 13), 'Terminalda'),
+      h('button', { class: 'th-key', type: 'button', 'data-tip': 'Avvalgi chatlar', onclick: (e) => this.openChatHistory(e.currentTarget) }, icon('resume', 13), 'Chatlar'),
+      h('button', { class: 'th-key yes', type: 'button', 'data-tip': 'Yangi chat', onclick: () => this.openChat() }, icon('plus', 13), 'Yangi'),
+    );
+  }
+
+  /** A chat's state changed: tabs and head follow (only when it really changed). */
+  renderChatState(view) {
+    const key = JSON.stringify([view.chatState()?.state, view.chatState()?.message, view.title]);
+    if (view.stateKey === key) return;
+    view.stateKey = key;
+    this.renderShellTabs();
+  }
+
+  /** Claude finished or waits for you in a chat you are not looking at. */
+  chatAlert(view, kind, text) {
+    const looking = this.app.activeId === this.id && this.active === view && this.mode !== 'files' && this.mode !== 'system' && document.hasFocus() && !document.hidden;
+    if (looking) return;
+    if (!view.attention) {
+      view.attention = true;
+      this.renderShellTabs();
+      this.updateAttention();
+    }
+    if (!this.app.settings.agentNotify) return;
+    const now = Date.now();
+    if (now - (view.notifiedAt || 0) < 4000) return;
+    view.notifiedAt = now;
+    const named = view.title ? `${view.title.slice(0, 60)}: ` : '';
+    call('notify', { title: `${this.server.name} · Claude Code`, body: `${named}${text}`, tag: `${this.id}/${view.id}` }).catch(() => {});
+  }
+
   /* ---------------- misc ---------------- */
 
   fitActive() {
@@ -864,6 +1069,7 @@ export class Session {
     this.system?.dispose();
     for (const s of this.shells) {
       this.app.unregisterShell(s);
+      if (s.kind === 'chat') this.app.unregisterChat(this.id, s);
       s.dispose();
     }
     this.shells = [];

@@ -127,6 +127,14 @@ export async function openSettings(app) {
   const usage = toggleRow('Limitlarni ko‘rsatish', 'Claude Code va agy obuna limitlari (5 soatlik, haftalik) holat qatorida turadi.', s.agentUsage !== false, (v) => set({ agentUsage: v }));
   const notify = toggleRow('Bildirishnomalar', 'Boshqa oynada bo‘lsangiz, agent ishni tugatganda yoki ruxsat so‘raganda xabar chiqadi.', s.agentNotify !== false, (v) => set({ agentNotify: v }));
   const newline = toggleRow('Shift+Enter — yangi qator', 'Claude Code va agy’da xabarni yubormasdan keyingi qatorga o‘tadi.', s.shiftEnterNewline !== false, (v) => set({ shiftEnterNewline: v }));
+  const claudeView = segmented(
+    [
+      { value: 'chat', label: 'Chat oynasi' },
+      { value: 'terminal', label: 'Terminal' },
+    ],
+    s.claudeView === 'terminal' ? 'terminal' : 'chat',
+    (v) => set({ claudeView: v }),
+  );
   const cmdInput = (key, fallback) => {
     const input = h('input', { class: 'input mono set-cmd', value: s[key] || fallback, placeholder: fallback, spellcheck: 'false' });
     input.addEventListener('change', () => set({ [key]: input.value.trim() || fallback }));
@@ -174,6 +182,8 @@ export async function openSettings(app) {
       'div',
       { class: 'set-group' },
       h('div', { class: 'set-title' }, 'AI agentlar (Claude Code, agy)'),
+      row('Claude Code ochilganda', claudeView.el),
+      h('div', { class: 'set-hint' }, 'Chat oynasi: Claude Code desktop ilovadagidek ko‘rinadi — xabarlar, kod, rasmlar, ruxsat tugmalari. Terminal: odatdagi claude ekrani.'),
       usage.el,
       notify.el,
       newline.el,

@@ -36,6 +36,7 @@ class App {
     this.info = {};
     this.sessions = new Map();
     this.shells = new Map();
+    this.chats = new Map();
     this.uploadWaiters = new Map(); // transfer job id → callback when it is done
     this.activeId = 'home';
     try {
@@ -444,6 +445,15 @@ class App {
     this.shells.delete(view.id);
   }
 
+  /** Claude Code chats by connection + chat id (their output arrives as chat:data). */
+  registerChat(connId, view) {
+    this.chats.set(`${connId}/${view.chatId}`, view);
+  }
+
+  unregisterChat(connId, view) {
+    if (this.chats.get(`${connId}/${view.chatId}`) === view) this.chats.delete(`${connId}/${view.chatId}`);
+  }
+
   activeSession() {
     return this.sessions.get(this.activeId) || null;
   }
@@ -472,6 +482,8 @@ class App {
       if (connId === this.activeId) this.renderStatus();
     });
     on('shell:data', (shellId, data) => this.shells.get(shellId)?.receive(data));
+    on('chat:data', (connId, chatId, text) => this.chats.get(`${connId}/${chatId}`)?.onData(text));
+    on('chat:end', (connId, chatId, code) => this.chats.get(`${connId}/${chatId}`)?.onEnd(code));
     on('shell:open', (shellId) => {
       const v = this.shells.get(shellId);
       if (!v) return;

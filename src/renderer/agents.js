@@ -356,13 +356,31 @@ export function agentMenuItems(session, { dir = null, resume = true } = {}) {
     const meta = AGENTS[kind];
     const found = !!st?.[kind]?.path || Object.values(st?.panes || {}).some((p) => p.agent === kind);
     if (!found && dir) continue;
+    const chat = kind === 'claude' && session.app.settings.claudeView !== 'terminal';
     items.push({
       label: dir ? `${meta.name}’ni shu yerda ochish` : meta.label,
       icon: meta.icon,
       disabled: !found && st?.detected,
-      hint: !found && st?.detected ? 'topilmadi' : null,
+      hint: !found && st?.detected ? 'topilmadi' : chat ? 'chat' : null,
       onClick: () => session.launchAgent(kind, { dir }),
     });
+    if (kind === 'claude') {
+      items.push({
+        label: chat ? `${meta.short} — terminalda` : `${meta.short} — chat ko‘rinishida`,
+        icon: chat ? 'terminal' : 'claude',
+        disabled: !found && st?.detected,
+        onClick: () => (chat ? session.launchAgent(kind, { dir, terminal: true }) : session.openChat({ dir })),
+      });
+    }
+    if (kind === 'claude' && resume && !dir) {
+      items.push({
+        label: 'Avvalgi chatlar…',
+        icon: 'resume',
+        disabled: !found && st?.detected,
+        onClick: () => session.openChatHistory(),
+      });
+      if (chat) continue;
+    }
     if (resume && !dir) {
       items.push({
         label: `${meta.short} — oxirgi suhbat`,
